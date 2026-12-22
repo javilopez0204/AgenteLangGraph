@@ -26,21 +26,23 @@ MAX_RETRIES = 3
 # --- DEFINICIÓN DE TIPOS ---
 class AgentState(TypedDict):
     messages: Annotated[List[BaseMessage], add_messages]
-    error: str  # FIX: campo para propagar errores críticos al frontend
+    error: str  # campo para propagar errores críticos al frontend
 
 
 # --- HELPERS ---
 
 def _has_tool_error(state: AgentState) -> str | None:
     """
-    FIX: Detecta si el último ToolMessage contiene un error HTTP (ej. 401 Tavily).
+    Detecta si la última búsqueda ha fallado (ej. 401 de Tavily).
     Devuelve el texto del error o None si todo está bien.
+
+    Tavily no lanza la excepción: la devuelve como texto y deja vacío `artifact`,
+    que en una búsqueda correcta contiene la respuesta completa de la API.
     """
     for msg in reversed(state["messages"]):
         if isinstance(msg, ToolMessage):
-            content = str(msg.content)
-            if "Error" in content or "error" in content or "Unauthorized" in content:
-                return content
+            if msg.status == "error" or not msg.artifact:
+                return str(msg.content)
             break
     return None
 
@@ -48,7 +50,7 @@ def _has_tool_error(state: AgentState) -> str | None:
 # --- NODOS DEL GRAFO ---
 
 def search_node(state: AgentState, llm: ChatGoogleGenerativeAI):
-    # FIX: Si ya venimos de un ToolMessage con error, no volvemos a invocar el LLM
+    # Si ya venimos de un ToolMessage con error, no volvemos a invocar el LLM
     # en bucle; marcamos el error y dejamos que should_search corte el flujo.
     tool_error = _has_tool_error(state)
     if tool_error:
@@ -56,7 +58,7 @@ def search_node(state: AgentState, llm: ChatGoogleGenerativeAI):
 
     messages = [SystemMessage(content=SEARCH_PROMPT)] + state["messages"]
 
-    # FIX: reintento si el LLM devuelve respuesta vacía sin tool_calls (cold start de Gemini)
+    # reintento si el LLM devuelve respuesta vacía sin tool_calls (cold start de Gemini)
     response = None
     for attempt in range(MAX_RETRIES):
         response = llm.invoke(messages)
@@ -77,7 +79,7 @@ def outliner_node(state: AgentState, llm: ChatGoogleGenerativeAI):
 def writer_node(state: AgentState, llm: ChatGoogleGenerativeAI):
     messages = [SystemMessage(content=WRITER_PROMPT)] + state["messages"]
 
-    # FIX: reintento si el LLM devuelve contenido vacio
+    # reintento si el LLM devuelve contenido vacio
     response = None
     for attempt in range(MAX_RETRIES):
         response = llm.invoke(messages)
@@ -89,7 +91,7 @@ def writer_node(state: AgentState, llm: ChatGoogleGenerativeAI):
 
 def should_search(state: AgentState) -> Literal["tools", "outliner", "end_error"]:
     """
-    FIX: Tres posibles rutas:
+    Tres posibles rutas:
       - 'tools'      → el LLM quiere hacer una búsqueda (hay tool_calls)
       - 'end_error'  → hubo un error en la herramienta, cortamos el grafo
       - 'outliner'   → búsqueda completada, pasamos a generar el esquema
@@ -154,7 +156,7 @@ def build_graph(google_api_key: str, tavily_api_key: str, model_name: str):
     workflow.add_node("outliner", outliner_bound)
     workflow.add_node("writer", writer_bound)
     workflow.add_node("tools", ToolNode(tools))
-    workflow.add_node("end_error", error_node)  # FIX: nodo terminal de error
+    workflow.add_node("end_error", error_node)  # nodo terminal de error
 
     workflow.set_entry_point("search")
 
@@ -167,7 +169,7 @@ def build_graph(google_api_key: str, tavily_api_key: str, model_name: str):
     workflow.add_edge("tools", "search")
     workflow.add_edge("outliner", "writer")
     workflow.add_edge("writer", END)
-    workflow.add_edge("end_error", END)  # FIX: el nodo de error también termina el grafo
+    workflow.add_edge("end_error", END)  # el nodo de error también termina el grafo
 
     return workflow.compile()
 
@@ -229,10 +231,10 @@ def main():
                             if isinstance(last_msg, AIMessage):
                                 final_content = last_msg.content
                     elif node_name == "end_error":
-                        # FIX: capturamos el error del estado para mostrarlo al usuario
+                        # capturamos el error del estado para mostrarlo al usuario
                         workflow_error = state_update.get("error", "Error desconocido en la herramienta de búsqueda.")
 
-            # FIX: mostramos el error de forma clara en lugar de un warning genérico
+            # mostramos el error de forma clara en lugar de un warning genérico
             if workflow_error:
                 status_box.update(label="❌ Error en la búsqueda", state="error", expanded=False)
                 if "401" in workflow_error or "Unauthorized" in workflow_error:
